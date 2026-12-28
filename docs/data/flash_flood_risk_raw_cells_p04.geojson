@@ -1,50 +1,44 @@
 {
   "type": "FeatureCollection",
   "metadata": {
-    "generated_utc": "2026-12-28T12:20:06.754553+00:00",
-    "method": "HREF QPF / FFG ratio intersected with local flood-prone polygons",
+    "schema_version": 2,
+    "status": "available",
+    "model": "REFS",
+    "statistic": "localized_probability_matched_mean",
     "duration_hr": 6,
-    "period_index": 4,
-    "risk_thresholds": {
-      "Possible": "qpf/ffg >= 0.75",
-      "Probable": "qpf/ffg >= 1.00",
-      "Significant": "qpf/ffg >= 1.50"
+    "initialization_utc": "2026-12-28T12:00:00+00:00",
+    "valid_start_utc": "2026-12-29T09:00:00+00:00",
+    "valid_end_utc": "2026-12-29T15:00:00+00:00",
+    "ffg_issue_utc": "2026-12-28T12:00:00+00:00",
+    "ffg_source": "https://ftp-wpc.ncep.noaa.gov/workoff/ffg/5kmffg_2026122812.grb2",
+    "qpf_source": "https://noaa-rrfs-ops-pds.s3.amazonaws.com/refs.20261228/12/ensprod/refs.t12z.lpmm.f27.conus.grib2",
+    "member_count": 14,
+    "inventory_sha256": "1e840310b4b056b8aea920ae75eb7c456e940f16de28480e36afe61e3c1612c9",
+    "source_object": {
+      "size_bytes": 3261388,
+      "etag": "\"4d6c319ca5d490aedc461e99ca2d0324\"",
+      "version": null,
+      "identity": "validated_ranges"
     },
-    "href_layer": {
-      "id": "2026110300_max_f24_a06",
-      "url": "data/grids/2026110300_max_f24_a06.json.gz",
-      "valueGridUrl": "data/value_grids/2026110300_max_f24_a06.json.gz",
-      "rasterUrl": "data/rasters/2026110300_max_f24_a06.png",
+    "coverage": {
+      "valid_qpf_cells": 1738,
+      "eligible_prone_cells": 1738,
+      "matched_cells": 1738
+    },
+    "qpf_max_in": 0.047,
+    "method": "Nearest native REFS LPMM QPF divided by exact 6-hour WPC FFG in flood-prone cells; not flood probability",
+    "qpf_layer": {
+      "id": "2026122812_lpmm_f27_a06",
+      "periodLabel": "REFS 6-hour LPMM F21\u2013F27",
+      "runLabel": "20261228 12Z",
+      "validTimeUTC": "2026-12-29T15:00:00+00:00",
+      "rasterUrl": "data/refs_qpf_p04.png",
       "rasterBounds": {
-        "south": 24.00002,
-        "north": 33.99999,
-        "west": -94.99702,
-        "east": -83.00002
-      },
-      "maxPoint": {
-        "lat": 26.1179,
-        "lon": -84.1271,
-        "value": 5.351
-      },
-      "periodKey": "f24_a06_18_24",
-      "periodLabel": "F18-F24 (6-hr Ensemble Max QPF)",
-      "stepStart": 18,
-      "stepEnd": 24,
-      "run": "2026110300",
-      "runLabel": "20261103 00Z",
-      "product": "max",
-      "productLabel": "Ensemble Max",
-      "forecastHour": 24,
-      "accumHours": 6,
-      "units": "inches",
-      "startTimeUTC": "2026-11-03T18:00:00+00:00",
-      "validTimeUTC": "2026-11-04T00:00:00+00:00",
-      "stepRange": "18-24",
-      "name": "HREF member-computed Ensemble Max QPF",
-      "sourceFile": "4 member APCP slices",
-      "maxValue": 5.35,
-      "pointCount": 55200,
-      "native": false
+        "west": -94.15,
+        "south": 28.7,
+        "east": -87.8,
+        "north": 35.2
+      }
     }
   },
   "features": []
