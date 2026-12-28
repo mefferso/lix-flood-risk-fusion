@@ -1,0 +1,11 @@
+const assert=require('node:assert/strict'), {ffgFresh,periodFresh,matchingArtifact}=require('../docs/freshness.js');
+const now=Date.parse('2026-12-28T16:40:00Z');
+const m={schema_version:2,status:'available',model:'REFS',statistic:'localized_probability_matched_mean',duration_hr:6,initialization_utc:'2026-12-28T12:00:00Z',ffg_issue_utc:'2026-12-28T12:00:00Z'};
+const p={...m,valid_start_utc:'2026-12-28T15:00:00Z',valid_end_utc:'2026-12-28T21:00:00Z',coverage:{matched_cells:10},qpf_source:'source',inventory_sha256:'hash'};
+assert(periodFresh(m,p,now)); assert(!periodFresh(m,p,Date.parse('2026-12-28T21:01:00Z')));
+assert(!periodFresh({...m,schema_version:undefined},p,now)); assert(!periodFresh(m,{...p,coverage:{matched_cells:0}},now));
+assert(!periodFresh(m,{...p,valid_end_utc:'2026-12-28T22:00:00Z'},now));
+assert(!periodFresh({...m,ffg_issue_utc:'2026-12-27T12:00:00Z'},{...p,ffg_issue_utc:'2026-12-27T12:00:00Z'},now));
+assert(!periodFresh(m,{...p,model:'HREF'},now));assert(!ffgFresh('2026-12-27T12:00:00Z',now));
+assert(matchingArtifact(p,{type:'FeatureCollection',metadata:p,features:[]}));assert(!matchingArtifact(p,{type:'FeatureCollection',metadata:{...p,ffg_issue_utc:'bad'},features:[]}));
+console.log('Freshness tests passed');

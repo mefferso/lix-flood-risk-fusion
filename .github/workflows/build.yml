@@ -1,85 +1,71 @@
 name: Build flood risk fusion map
-
 on:
   workflow_dispatch:
   schedule:
     - cron: "35 */3 * * *"
   push:
     branches: [main]
-
+  pull_request:
+    branches: [main]
 permissions:
   contents: write
   pages: write
   id-token: write
-
 concurrency:
-  group: flood-risk-fusion
+  group: flood-risk-fusion-${{ github.event_name == 'pull_request' && github.ref || 'production' }}
   cancel-in-progress: true
-
 jobs:
   build:
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-
       - name: Install system dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y libeccodes-dev
-
-      - name: Setup Python
-        uses: actions/setup-python@v5
+      - uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: "3.12"
           cache: "pip"
-
-      - name: Install Python dependencies
+      - name: Install Python dependencies and pinned WxAnalysis
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt
-
-      - name: Create sample inputs if missing
-        run: python scripts/make_sample_inputs.py --only-if-missing
-
-      - name: Build native LMRFC FFG layer
+          pip install -r requirements.txt pytest 'git+https://github.com/mefferso/WxAnalysis.git@d443406b78dc058b7be5e0b32c247be1be1b2f80'
+      - name: Run regression tests
         run: |
-          mkdir -p docs/data data/ffg
-          python scripts/build_native_lmrfc_ffg.py \
-            --grid-json docs/data/ffg_grid.json \
-            --overlay-png docs/data/ffg_overlay.png \
-            --geojson data/ffg/ffg.geojson
-
-      - name: Fuse four HREF QPF periods + FFG + flood-prone areas
+          python -m pytest -q
+          node tests/test_freshness.cjs
+      - name: Build native official 6-hour FFG
+        id: ffg
+        continue-on-error: true
         run: |
-          python scripts/build_multi_period_risk.py \
-            --href-catalog-url https://mefferso.github.io/href-qpf-viewer/data/catalog.json \
-            --ffg data/ffg/ffg.geojson \
-            --flood-prone data/flood_prone/flood_prone.geojson \
-            --duration 6 \
-            --period-count 4 \
-            --out-dir docs/data \
-            --manifest-out docs/data/manifest.json \
-            --periods-manifest-out docs/data/periods_manifest.json
-
-      - name: Publish debug input layers
+          mkdir -p docs/data data/ffg "$RUNNER_TEMP/fusion-ffg"
+          python scripts/build_native_lmrfc_ffg.py --duration 6 \
+            --grib "$RUNNER_TEMP/fusion-ffg/ffg.grb2" \
+            --grid-json "$RUNNER_TEMP/fusion-ffg/ffg_grid.json" \
+            --overlay-png "$RUNNER_TEMP/fusion-ffg/ffg_overlay.png" \
+            --geojson "$RUNNER_TEMP/fusion-ffg/ffg.geojson"
+          cp "$RUNNER_TEMP/fusion-ffg/ffg_grid.json" docs/data/ffg_grid.json
+          cp "$RUNNER_TEMP/fusion-ffg/ffg_overlay.png" docs/data/ffg_overlay.png
+          cp "$RUNNER_TEMP/fusion-ffg/ffg.geojson" data/ffg/ffg.geojson
+      - name: Fuse validated current REFS 6-hour LPMM and 6-hour FFG
         run: |
-          mkdir -p docs/data
+          if [ '${{ steps.ffg.outcome }}' != 'success' ]; then
+            rm -f "$RUNNER_TEMP/fusion-ffg/ffg.geojson"
+            printf '%s\n' '{"type":"FeatureCollection","metadata":{"official_ffg":false,"status":"unavailable"},"features":[]}' > data/ffg/ffg.geojson
+            rm -f docs/data/ffg_grid.json docs/data/ffg_overlay.png
+          fi
+          python scripts/build_refs_risk.py --ffg "$RUNNER_TEMP/fusion-ffg/ffg.geojson" --flood-prone data/flood_prone/flood_prone.geojson --out-dir docs/data
           cp data/ffg/ffg.geojson docs/data/ffg.geojson
           cp data/flood_prone/flood_prone.geojson docs/data/flood_prone.geojson
-
       - name: Commit generated data
         if: github.event_name != 'pull_request'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add docs/data/*.geojson docs/data/*.json docs/data/*.png data/ffg/ffg.geojson data/flood_prone/flood_prone.geojson || true
+          git add -A docs/data data/ffg/ffg.geojson
           if git diff --cached --quiet; then
             echo "No generated data changes to commit."
           else
@@ -87,17 +73,24 @@ jobs:
             git pull --rebase origin main
             git push
           fi
-
       - name: Configure Pages
+        if: github.event_name != 'pull_request'
         uses: actions/configure-pages@v5
         with:
           enablement: true
-
       - name: Upload Pages artifact
+        if: github.event_name != 'pull_request'
         uses: actions/upload-pages-artifact@v3
         with:
           path: docs
-
+  deploy:
+    if: github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4

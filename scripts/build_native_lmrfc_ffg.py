@@ -66,68 +66,66 @@ def message_score(grb) -> tuple[float, float, float]:
     return (duration_penalty + area, lon_span, lat_span)
 
 
-def pick_lmrfc_message(grib_path: Path):
+def is_ffg_duration(grb, duration: int) -> bool:
+    return (str(getattr(grb, "shortName", "")) == "ffldg"
+            and str(getattr(grb, "stepRange", "")) == f"0-{duration}"
+            and getattr(grb, "forecastTime", None) == 0)
+
+
+def pick_lmrfc_message(grib_path: Path, duration: int = 6):
     candidates = []
     with pygrib.open(str(grib_path)) as grbs:
         for grb in grbs:
-            text = " ".join([
-                str(getattr(grb, "name", "")),
-                str(getattr(grb, "shortName", "")),
-                str(getattr(grb, "parameterName", "")),
-                str(getattr(grb, "typeOfLevel", "")),
-            ]).lower()
-            if "ffg" not in text and "flash flood guidance" not in text:
-                if "precip" not in text and "rain" not in text:
-                    continue
+            if not is_ffg_duration(grb, duration):
+                continue
             try:
                 score = message_score(grb)
             except Exception:
                 continue
             if score[0] < 999999.0:
                 candidates.append((score, grb.messagenumber))
-
     if not candidates:
-        raise RuntimeError("No usable FFG-like GRIB2 message intersected the LA/MS domain.")
-
+        raise RuntimeError(f"No exact {duration}-hour FFG GRIB2 message intersected LA/MS.")
     candidates.sort(key=lambda item: item[0])
     grbs = pygrib.open(str(grib_path))
     return grbs, grbs.message(candidates[0][1])
 
 
 def values_to_inches(values: np.ndarray, units: str) -> np.ndarray:
-    arr = np.asarray(values, dtype=float)
+    arr = np.array(values, dtype=float, copy=True)
     arr[arr > 10000] = np.nan
     arr[arr <= 0] = np.nan
     finite = arr[np.isfinite(arr)]
     if finite.size == 0:
         return arr
     units_lower = (units or "").lower()
-    median_value = float(np.nanmedian(finite))
-    if "kg" in units_lower or "mm" in units_lower or median_value > 20:
+    if "kg" in units_lower or "mm" in units_lower:
         arr = arr / 25.4
     elif units_lower in {"m", "meter", "meters"}:
         arr = arr * 39.3701
+    elif units_lower not in {"in", "inch", "inches"}:
+        raise ValueError(f"Unsupported FFG units: {units}")
     arr[(arr <= 0) | (arr > 20)] = np.nan
     return arr
 
 
-def build_grid(base_url: str, grib_path: Path) -> dict:
+def build_grid(base_url: str, grib_path: Path, duration: int = 6) -> dict:
     url, filename = newest_ffg_url(base_url)
     print(f"Downloading {url}", flush=True)
     download_grib(url, grib_path)
 
-    grbs, grb = pick_lmrfc_message(grib_path)
+    grbs, grb = pick_lmrfc_message(grib_path, duration)
     try:
         lats, lons = grb.latlons()
         values = np.ma.filled(grb.values, np.nan)
         values_in = values_to_inches(values, getattr(grb, "units", ""))
 
         mask = (
-            np.isfinite(lats) & np.isfinite(lons) & np.isfinite(values_in) &
+            np.isfinite(lats) & np.isfinite(lons) &
             (lons >= PAN_XMIN) & (lons <= PAN_XMAX) &
             (lats >= PAN_YMIN) & (lats <= PAN_YMAX)
         )
-        if np.count_nonzero(mask) < 10:
+        if np.count_nonzero(mask & np.isfinite(values_in)) < 10:
             raise RuntimeError("Selected GRIB message had too few valid local points.")
 
         grid_lon = np.linspace(XMIN, XMAX, NX)
@@ -143,7 +141,7 @@ def build_grid(base_url: str, grib_path: Path) -> dict:
             "source_file": filename,
             "created_utc": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%SZ"),
             "method": "Native WPC/LMRFC GRIB2 FFG locally regridded for LA/MS",
-            "duration_hr": 1,
+            "duration_hr": duration,
             "official_ffg": True,
             "grib_name": str(getattr(grb, "name", "")),
             "grib_short_name": str(getattr(grb, "shortName", "")),
@@ -187,6 +185,7 @@ def write_overlay(grid: dict, png_path: Path) -> None:
 
 def grid_to_geojson(grid: dict, out_path: Path, step: int = 6) -> None:
     arr = grid["values"]
+    duration = int(grid["metadata"]["duration_hr"])
     e = grid["extent"]
     nx = int(grid["nx"])
     ny = int(grid["ny"])
@@ -210,11 +209,11 @@ def grid_to_geojson(grid: dict, out_path: Path, step: int = 6) -> None:
             features.append({
                 "type": "Feature",
                 "properties": {
-                    "name": "Native LMRFC 1-hour FFG sampled cell",
+                    "name": f"Native WPC {duration}-hour FFG sampled cell",
                     "source": "native_wpc_lmrfc_grib2",
                     "official_ffg": True,
-                    "duration_hr": 1,
-                    "ffg_1hr": float(v),
+                    "duration_hr": duration,
+                    f"ffg_{duration}hr": float(v),
                     "ffg_in": float(v),
                     "sample_lon": round(lon, 5),
                     "sample_lat": round(lat, 5),
@@ -223,7 +222,7 @@ def grid_to_geojson(grid: dict, out_path: Path, step: int = 6) -> None:
             })
     fc = {"type": "FeatureCollection", "metadata": {**grid.get("metadata", {}), "feature_count": len(features)}, "features": features}
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(json.dumps(fc, indent=2), encoding="utf-8")
+    out_path.write_text(json.dumps(fc, separators=(",", ":")), encoding="utf-8")
 
 
 def main() -> int:
@@ -233,10 +232,11 @@ def main() -> int:
     ap.add_argument("--grid-json", default="docs/data/ffg_grid.json")
     ap.add_argument("--overlay-png", default="docs/data/ffg_overlay.png")
     ap.add_argument("--geojson", default="data/ffg/ffg.geojson")
-    ap.add_argument("--geojson-step", type=int, default=6)
+    ap.add_argument("--geojson-step", type=int, default=3)
+    ap.add_argument("--duration", type=int, choices=[1,3,6], default=6)
     args = ap.parse_args()
 
-    grid = build_grid(args.base_url, Path(args.grib))
+    grid = build_grid(args.base_url, Path(args.grib), args.duration)
     Path(args.grid_json).parent.mkdir(parents=True, exist_ok=True)
     Path(args.grid_json).write_text(json.dumps(grid, separators=(",", ":")), encoding="utf-8")
     write_overlay(grid, Path(args.overlay_png))
