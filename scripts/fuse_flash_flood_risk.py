@@ -187,8 +187,6 @@ def ffg_value(props: dict, duration: int):
         f"FFG_{duration}HR",
         f"FFG{duration}HR",
         f"FFG{duration}",
-        "ffg",
-        "value",
     ]
     for key in candidates:
         if key in props:
@@ -233,6 +231,7 @@ def build_features(
     duration: int,
     require_flood_prone: bool,
     min_qpf: float,
+    with_coverage: bool = False,
 ):
     bounds = grid["bounds"]
     width = int(grid["width"])
@@ -249,50 +248,41 @@ def build_features(
     dy = (north - south) / height
 
     raw_features = []
+    coverage = {"valid_qpf_cells": 0, "eligible_prone_cells": 0, "matched_cells": 0}
 
     for row in range(height):
         lat = north - (row + 0.5) * dy
         for col in range(width):
             qpf = float(values[row, col])
-            if not math.isfinite(qpf) or qpf == missing or qpf < min_qpf:
-                continue
-
             lon = west + (col + 0.5) * dx
             pt = Point(lon, lat)
-
             prone = prone_lookup.contains(pt)
             if require_flood_prone and not prone:
                 continue
-
-            ffg_props_list = ffg_lookup.containing_props(pt)
-            if not ffg_props_list:
+            coverage["eligible_prone_cells"] += 1
+            if not math.isfinite(qpf) or qpf == missing or qpf < 0:
                 continue
-
-            # If multiple polygons overlap, use the lowest FFG. Conservative, but transparent.
-            ffg_vals = [ffg_value(p, duration) for p in ffg_props_list]
+            coverage["valid_qpf_cells"] += 1
+            ffg_vals = [ffg_value(p, duration) for p in ffg_lookup.containing_props(pt)]
             ffg_vals = [v for v in ffg_vals if v is not None and v > 0]
             if not ffg_vals:
                 continue
-
+            coverage["matched_cells"] += 1
             ffg = min(ffg_vals)
             ratio = qpf / ffg
             category = category_from_ratio(ratio)
-            if not category:
+            if qpf < min_qpf or not category:
                 continue
-
             poly = make_cell_polygon(lon, lat, dx, dy)
             raw_features.append({
                 "type": "Feature",
-                "properties": {
-                    "category": category,
-                    "qpf_in": round(qpf, 3),
-                    "ffg_in": round(ffg, 3),
-                    "qpf_ffg_ratio": round(ratio, 3),
-                    "duration_hr": duration,
-                    "flood_prone": prone,
-                },
+                "properties": {"category": category, "qpf_in": round(qpf, 3),
+                    "ffg_in": round(ffg, 3), "qpf_ffg_ratio": round(ratio, 3),
+                    "duration_hr": duration, "flood_prone": prone},
                 "geometry": mapping(poly),
             })
+    if with_coverage:
+        return raw_features, coverage
 
     return raw_features
 
@@ -325,7 +315,10 @@ def dissolve_features(raw_features: list[dict], layer: dict) -> list[dict]:
         for i, part in enumerate(parts, start=1):
             if part.is_empty:
                 continue
-            s = stats[cat]
+            members = [f for f in raw_features if f["properties"]["category"] == cat and part.covers(shape(f["geometry"]).representative_point())]
+            if not members:
+                continue
+            s = {"max_qpf": max(f["properties"]["qpf_in"] for f in members), "min_ffg": min(f["properties"]["ffg_in"] for f in members), "max_ratio": max(f["properties"]["qpf_ffg_ratio"] for f in members), "count": len(members)}
             out.append({
                 "type": "Feature",
                 "properties": {

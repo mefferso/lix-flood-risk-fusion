@@ -6,6 +6,7 @@
   <title>LIX Flood Risk Fusion</title>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="freshness.js"></script>
   <style>
     html, body { margin: 0; height: 100%; font-family: Arial, sans-serif; background: #0f172a; color: #e2e8f0; }
     #map { position: absolute; inset: 0; }
@@ -31,6 +32,8 @@
     .badge.warn { background: #713f12; color: #fef3c7; border: 1px solid #f59e0b; }
     .sourcebox { background: rgba(30,41,59,.75); border: 1px solid #475569; border-radius: 9px; padding: 8px; margin: 8px 0; }
     .leaflet-popup-content { font-size: 13px; }
+    .panel { max-height: calc(100% - 140px); overflow:auto; box-sizing:border-box; }
+    @media(max-width:600px){ .panel{width:calc(100% - 24px); top:auto; bottom:12px; max-height:48vh; font-size:13px; } .topbar{left:48px;padding:8px;} .title{font-size:17px;} .subtitle{font-size:14px;} }
   </style>
 </head>
 <body>
@@ -46,26 +49,35 @@
     <hr style="border-color:#334155">
     <div id="sourceMode" class="sourcebox small">Checking data source...</div>
 
-    <div class="legend-heading">Highlighted risk polygons</div>
-    <div class="row"><span class="swatch" style="background:#dc2626"></span> Significant</div>
-    <div class="row"><span class="swatch" style="background:#f97316"></span> Probable</div>
-    <div class="row"><span class="swatch" style="background:#facc15"></span> Possible</div>
+    <div class="legend-heading">Highlighted comparison polygons</div><div class="small">LPMM amount ÷ current 6-hour FFG in mapped flood-prone areas. Not ensemble maximum, flash flood probability, or a warning. A blank map is not an all-clear.</div>
+    <div class="row"><span class="swatch" style="background:#dc2626"></span> ≥150% of FFG</div>
+    <div class="row"><span class="swatch" style="background:#f97316"></span> 100–149% of FFG</div>
+    <div class="row"><span class="swatch" style="background:#facc15"></span> 75–99% of FFG</div>
 
     <div class="legend-heading">Rainfall / FFG ratio layer</div>
     <div class="row"><span class="swatch" style="background:#67000d"></span> ≥ 125% of FFG</div>
     <div class="row"><span class="swatch" style="background:#a50f15"></span> ≥ 100% of FFG</div>
     <div class="row"><span class="swatch" style="background:#ef3b2c"></span> 75–100% of FFG</div>
-    <div class="row"><span class="swatch" style="background:#fb6a4a"></span> 50–75% of FFG</div>
-    <div class="row"><span class="swatch" style="background:#fcbba1"></span> 25–50% of FFG</div>
 
     <div class="legend-heading">Reference overlays</div>
-    <div class="row"><span class="swatch" style="background:#22c55e"></span> HREF QPF</div>
+    <div class="small">REFS 6-hour LPMM precipitation (in)</div>
+    <div class="row small" style="flex-wrap:wrap;gap:4px;font-size:12px">
+      <span class="swatch" style="background:#d9f0a3"></span>.01–.1
+      <span class="swatch" style="background:#addd8e"></span>.1–.25
+      <span class="swatch" style="background:#78c679"></span>.25–.5
+      <span class="swatch" style="background:#31a354"></span>.5–1
+      <span class="swatch" style="background:#006837"></span>1–2
+      <span class="swatch" style="background:#2c7fb8"></span>2–3
+      <span class="swatch" style="background:#253494"></span>3–5
+      <span class="swatch" style="background:#762a83"></span>5–8
+      <span class="swatch" style="background:#d73027"></span>8+
+    </div>
     <div class="row"><span class="swatch" style="background:#38bdf8"></span> Muted raw 6-hr FFG</div>
     <div class="row"><span class="swatch" style="background:#a78bfa"></span> Flood-prone areas</div>
 
     <hr style="border-color:#334155">
     <div class="control-row">
-      <label><input id="hrefRasterToggle" type="checkbox" checked> Show HREF QPF</label>
+      <label><input id="hrefRasterToggle" type="checkbox" checked> Show REFS 6-hour LPMM QPF</label>
     </div>
     <div class="control-row">
       <label><input id="ratioLayerToggle" type="checkbox" checked> Show rainfall / FFG ratio</label>
@@ -93,6 +105,7 @@ var periodsManifest = null;
 var ffgData = null;
 var proneData = null;
 var activePeriodIndex = 1;
+var loadGeneration=0;
 var localTimeZone = 'America/Chicago';
 
 function fmtIn(value) { return value == null || value === '' || Number.isNaN(Number(value)) ? '' : Number(value).toFixed(2).replace(/\.00$/, '') + ' in'; }
@@ -180,7 +193,7 @@ function styleRatioFeature(f) {
 }
 
 function getFFGValue(p) {
-  return num(p.ffg_6hr, p.ffg_in, p.value, p.ffg_bin_low_in, p.guidance);
+  return num(p.ffg_6hr);
 }
 
 function styleFFGFeature(f) {
@@ -222,10 +235,10 @@ var riskLayer = L.geoJSON(null, {
   },
   onEachFeature: function(f, layer) {
     var p = f.properties || {};
-    var html = '<b>' + (p.category || 'Risk Area') + '</b><br>' +
+    var html = '<b>' + ('QPF / FFG comparison') + '</b><br>' +
       'Period: ' + (p.href_period || '') + '<br>' +
-      'Run: ' + (p.href_run || '') + '<br>' +
-      'Max QPF: ' + fmtIn(p.max_qpf_in) + '<br>' +
+      'REFS run: ' + (p.href_run || '') + '<br>' +
+      'Maximum LPMM QPF in polygon: ' + fmtIn(p.max_qpf_in) + '<br>' +
       'Min guidance: ' + fmtIn(p.min_ffg_in) + '<br>' +
       'Max QPF/guidance: ' + fmtRatio(p.max_qpf_ffg_ratio) + '<br>' +
       'Grid cells: ' + (p.cell_count == null ? '' : p.cell_count);
@@ -344,86 +357,79 @@ function removeHrefRaster() {
 }
 function addHrefRasterForRisk(period, risk) {
   removeHrefRaster();
-  var layer = risk && risk.metadata ? risk.metadata.href_layer : null;
+  var layer = risk && risk.metadata ? risk.metadata.qpf_layer : null;
   if (!layer || !layer.rasterUrl || !layer.rasterBounds) return false;
   var b = layer.rasterBounds;
   var bounds = [[b.south, b.west], [b.north, b.east]];
-  var rasterUrl = resolveHrefAssetUrl(currentManifest.href_catalog_url, layer.rasterUrl);
+  var rasterUrl = layer.rasterUrl + '?cycle=' + encodeURIComponent(period.initialization_utc) + '&ffg=' + encodeURIComponent(period.ffg_issue_utc);
   hrefRasterLayer = L.imageOverlay(rasterUrl, bounds, { opacity: currentHrefOpacity(), interactive: false }).addTo(map);
-  layerControl.addOverlay(hrefRasterLayer, 'HREF QPF');
+  layerControl.addOverlay(hrefRasterLayer, 'REFS 6-hour LPMM QPF');
   syncHrefRasterVisibility();
   return true;
 }
 
 function describeSource(ffg) {
   var meta = ffg && ffg.metadata ? ffg.metadata : {};
-  var note = meta.value_note ? '<br>' + meta.value_note : '';
-  if (meta.official_ffg === true) return '<span class="badge good">Official FFG</span>' + note;
-  return '<span class="badge warn">Local fallback FFG</span>' + note;
+  var issue=ffgIssue(meta);
+  if (meta.official_ffg === true && meta.duration_hr===6 && meta.grib_step_range==='0-6' && FloodFreshness.ffgFresh(issue)) return '<span class="badge good">Official 6-hour FFG</span><br>Issued '+issue;
+  return '<span class="badge warn">6-hour FFG unavailable or expired</span>';
 }
 
+function ffgIssue(meta) {
+  var d=String(meta.grib_data_date||''), t=String(meta.grib_data_time||'').padStart(4,'0');
+  if(!/^\d{8}$/.test(d)||!/^\d{4}$/.test(t))return '';
+  return new Date(Date.UTC(+d.slice(0,4),+d.slice(4,6)-1,+d.slice(6,8),+t.slice(0,2),+t.slice(2,4))).toISOString();
+}
+function clearForecast() { riskLayer.clearLayers(); ratioLayer.clearLayers(); removeHrefRaster(); }
+function unavailable(reason) {
+  ++loadGeneration;clearForecast();
+  document.getElementById('topPeriodLabel').textContent='Forecast comparison unavailable';
+  document.getElementById('status').textContent=reason || 'No current validated REFS/FFG comparison. Do not interpret as low risk.';
+}
+function validPeriods() {
+  var meta=ffgData?.metadata||{};
+  if(meta.official_ffg!==true || meta.duration_hr!==6 || meta.grib_step_range!=='0-6' || !FloodFreshness.ffgFresh(ffgIssue(meta)))return [];
+  return (periodsManifest?.periods||[]).filter(p=>FloodFreshness.periodFresh(periodsManifest,p) && Date.parse(p.ffg_issue_utc)===Date.parse(ffgIssue(meta)));
+}
 function renderPeriodButtons() {
-  var holder = document.getElementById('periodButtons');
-  var periods = periodsManifest.periods || [];
-  holder.innerHTML = periods.map(function(p) {
-    var lbl = periodLabel(p);
-    return '<button class="period-btn" data-period="' + p.period_index + '"><b>' + lbl.dateLine + '</b><span>' + lbl.timeLine + '</span></button>';
-  }).join('');
-  holder.querySelectorAll('.period-btn').forEach(function(btn) {
-    btn.addEventListener('click', function(){ loadPeriod(Number(btn.getAttribute('data-period'))); });
+  var holder=document.getElementById('periodButtons');var periods=validPeriods(); holder.replaceChildren();
+  periods.forEach(function(p){
+    var lbl=periodLabel(p);var btn=document.createElement('button');btn.className='period-btn';btn.dataset.period=p.period_index;
+    var b=document.createElement('b');b.textContent=lbl.dateLine;var span=document.createElement('span');span.textContent=lbl.timeLine;btn.append(b,span);btn.onclick=()=>loadPeriod(p.period_index);holder.append(btn);
   });
+  if(!periods.length)holder.textContent='No current periods';
+  return periods;
 }
 function setActiveButton(periodIndex) {
-  document.querySelectorAll('.period-btn').forEach(function(btn) {
-    btn.classList.toggle('active', Number(btn.getAttribute('data-period')) === periodIndex);
-  });
+  document.querySelectorAll('.period-btn').forEach(btn=>btn.classList.toggle('active',Number(btn.dataset.period)===periodIndex));
 }
 function loadPeriod(periodIndex) {
-  var period = (periodsManifest.periods || []).find(function(p){ return p.period_index === periodIndex; });
-  if (!period) return;
-  activePeriodIndex = periodIndex;
-  setActiveButton(periodIndex);
-  var lbl = periodLabel(period);
-  document.getElementById('topPeriodLabel').textContent = lbl.topLine;
-  document.getElementById('status').textContent = 'Loading...';
-  Promise.all([getJSON(period.risk_url), getJSON(period.raw_url)]).then(function(results) {
-    var risk = results[0];
-    var raw = results[1];
-    riskLayer.clearLayers();
-    ratioLayer.clearLayers();
-    riskLayer.addData(risk);
-    ratioLayer.addData(raw);
-    addHrefRasterForRisk(period, risk);
-    syncOptionalOverlayVisibility();
-    var count = period.risk_feature_count || featureCount(risk);
-    var rawCount = period.raw_cell_count || featureCount(raw);
-    document.getElementById('status').innerHTML = count === 0 ? '<span class="warn">No highlighted risk areas this period.</span><br>Ratio cells: ' + rawCount : 'Risk polygons: ' + count + '<br>Ratio cells: ' + rawCount;
-  }).catch(function(err) {
-    document.getElementById('status').textContent = 'Load failed: ' + err.message;
-    console.error(err);
-  });
+  var period=validPeriods().find(p=>p.period_index===periodIndex);
+  if(!period){unavailable();return;}
+  clearForecast();var token=++loadGeneration;activePeriodIndex=periodIndex;setActiveButton(periodIndex);
+  document.getElementById('topPeriodLabel').textContent=periodLabel(period).topLine+' | REFS '+period.href_run;
+  document.getElementById('status').textContent='Loading current comparison…';
+  Promise.all([getJSON(period.risk_url),getJSON(period.raw_url)]).then(function([risk,raw]) {
+    if(token!==loadGeneration)return;
+    if(!validPeriods().some(p=>p.period_index===periodIndex)||!FloodFreshness.matchingArtifact(period,risk)||!FloodFreshness.matchingArtifact(period,raw)||risk.features.length!==period.risk_feature_count||raw.features.length!==period.raw_cell_count){unavailable('Forecast files expired or do not match the manifest.');return;}
+    riskLayer.addData(risk);ratioLayer.addData(raw);addHrefRasterForRisk(period,risk);syncOptionalOverlayVisibility();
+    var cov=period.coverage, matched=cov.matched_cells, total=cov.eligible_prone_cells;
+    document.getElementById('status').textContent=(risk.features.length? 'Comparison polygons: '+risk.features.length : 'No threshold exceedances in matched cells. Not an all-clear.')+' • Matched cells '+matched+'/'+total+(matched<total?' (partial coverage)':'')+' • '+period.member_count+' encoded members.';
+  }).catch(function(err){if(token===loadGeneration)unavailable('Comparison load failed. Current risk is unknown.');console.error(err);});
 }
-
 wireLayerControls();
-Promise.all([
-  getJSON('data/manifest.json'),
-  getJSON('data/periods_manifest.json'),
-  getJSON('data/ffg.geojson').catch(function(){ return {type:'FeatureCollection', features:[]}; }),
-  getJSON('data/flood_prone.geojson').catch(function(){ return {type:'FeatureCollection', features:[]}; })
-]).then(function(results) {
-  currentManifest = results[0];
-  periodsManifest = results[1];
-  ffgData = results[2];
-  proneData = results[3];
-  document.getElementById('sourceMode').innerHTML = describeSource(ffgData);
-  ffgLayer.addData(ffgData);
-  proneLayer.addData(proneData);
+Promise.all([getJSON('data/manifest.json').catch(()=>null),getJSON('data/periods_manifest.json').catch(()=>null),getJSON('data/ffg.geojson').catch(()=>null),getJSON('data/flood_prone.geojson').catch(()=>null)]).then(function(results){
+  [currentManifest,periodsManifest,ffgData,proneData]=results;
+  document.getElementById('sourceMode').innerHTML=describeSource(ffgData);
+  const meta=ffgData?.metadata||{};
+  if(meta.official_ffg===true&&meta.duration_hr===6&&meta.grib_step_range==='0-6'&&FloodFreshness.ffgFresh(ffgIssue(meta)))ffgLayer.addData(ffgData);
+  if(proneData)proneLayer.addData(proneData);
   syncOptionalOverlayVisibility();
-  renderPeriodButtons();
-  loadPeriod(1);
-}).catch(function(err) {
-  document.getElementById('status').textContent = 'Load failed: ' + err.message;
-  console.error(err);
+  var p=renderPeriodButtons();if(p.length)loadPeriod(p[0].period_index);else unavailable();
+  setInterval(function(){
+    if(!FloodFreshness.ffgFresh(ffgIssue(ffgData?.metadata||{}))){ffgLayer.clearLayers();document.getElementById('sourceMode').innerHTML=describeSource(ffgData);}
+    var curr=renderPeriodButtons();if(!curr.some(p=>p.period_index===activePeriodIndex)){if(curr.length)loadPeriod(curr[0].period_index);else unavailable();}else setActiveButton(activePeriodIndex);
+  },60000);
 });
 </script>
 </body>
